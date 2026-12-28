@@ -1374,11 +1374,13 @@ class PlayerActivity : Activity() {
             }
             i--
         }
-        val key = activeTexts.joinToString("\n---\n")
+        val key = activeTexts.distinct().joinToString("\n")
         if (!force && key == lastRenderedCueKey) return
         lastRenderedCueKey = key
-        val mediaCues = activeTexts.map { txt ->
-            androidx.media3.common.text.Cue.Builder().setText(txt).build()
+        val mediaCues = if (key.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(androidx.media3.common.text.Cue.Builder().setText(key).build())
         }
         playerView.subtitleView?.setCues(mediaCues)
     }
