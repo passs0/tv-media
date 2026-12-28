@@ -7,6 +7,12 @@ import java.net.URLEncoder
 
 object OpenSubtitlesClient {
 
+    data class SubtitleCue(
+        val startMs: Long,
+        val endMs: Long,
+        val text: String
+    )
+
     data class SubtitleOption(
         val id: String,
         val lang: String,
@@ -140,5 +146,45 @@ object OpenSubtitlesClient {
         }
         dst.writeText(shifted, Charsets.UTF_8)
         return dst
+    }
+
+    fun parseSubtitleFile(file: File): List<SubtitleCue> {
+        val raw = try { file.readText(Charsets.UTF_8) } catch (_: Exception) { return emptyList() }
+        val normalized = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace("\r", "\n")
+        val blocks = normalized.split(Regex("\n{2,}"))
+        val tsLineRegex = Regex(
+            "(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[,.](\\d{3})"
+        )
+        val htmlTagRegex = Regex("<[^>]+>")
+        val assTagRegex = Regex("\\{[^}]+\\}")
+        val out = ArrayList<SubtitleCue>(blocks.size)
+
+        for (block in blocks) {
+            val lines = block.trim().lines()
+            if (lines.isEmpty()) continue
+            val tsIdx = lines.indexOfFirst { tsLineRegex.containsMatchIn(it) }
+            if (tsIdx < 0) continue
+            val m = tsLineRegex.find(lines[tsIdx]) ?: continue
+            val startMs = parseTs(m.groupValues[1], m.groupValues[2], m.groupValues[3], m.groupValues[4])
+            val endMs = parseTs(m.groupValues[5], m.groupValues[6], m.groupValues[7], m.groupValues[8])
+            if (endMs <= startMs) continue
+            val text = lines.drop(tsIdx + 1)
+                .joinToString("\n")
+                .replace(htmlTagRegex, "")
+                .replace(assTagRegex, "")
+                .trim()
+            if (text.isNotEmpty()) {
+                out.add(SubtitleCue(startMs, endMs, text))
+            }
+        }
+        return out.sortedBy { it.startMs }
+    }
+
+    private fun parseTs(hStr: String, mStr: String, sStr: String, msStr: String): Long {
+        val h = hStr.toLongOrNull() ?: 0L
+        val m = mStr.toLongOrNull() ?: 0L
+        val s = sStr.toLongOrNull() ?: 0L
+        val ms = msStr.toLongOrNull() ?: 0L
+        return h * 3_600_000L + m * 60_000L + s * 1_000L + ms
     }
 }

@@ -68,6 +68,8 @@ class PlayerActivity : Activity() {
     private var currentSubFile: java.io.File? = null
     private var currentSubLang: String = "eng"
     private var subtitleOffsetMs: Long = 0L
+    private var externalSubCues: List<OpenSubtitlesClient.SubtitleCue> = emptyList()
+    private var lastRenderedCueKey: String = ""
 
     private lateinit var hudOverlay: FrameLayout
     private lateinit var topBar: LinearLayout
@@ -144,7 +146,9 @@ class PlayerActivity : Activity() {
     private val tickRunnable = object : Runnable {
         override fun run() {
             updateHudProgress()
-            uiHandler.postDelayed(this, 500L)
+            updateExternalSubtitles()
+            val delay = if (externalSubCues.isNotEmpty()) 100L else 500L
+            uiHandler.postDelayed(this, delay)
         }
     }
     private val progressSaveTick = object : Runnable {
@@ -259,7 +263,6 @@ class PlayerActivity : Activity() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
 
         val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
             .experimentalSetTextTrackTranscodingEnabled(false)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .experimentalParseSubtitlesDuringExtraction(false)
@@ -1284,6 +1287,10 @@ class PlayerActivity : Activity() {
             val rel = which - embedded.size
             when {
                 which < embedded.size -> {
+                    externalSubCues = emptyList()
+                    currentSubFile = null
+                    lastRenderedCueKey = ""
+                    playerView.subtitleView?.setCues(emptyList())
                     val chosen = embedded[which]
                     trackSelector.parameters = trackSelector.parameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1293,7 +1300,12 @@ class PlayerActivity : Activity() {
                 rel == 0 -> showOpenSubtitlesPicker()
                 currentSubFile != null && rel == 1 -> showSubtitleSyncMenu()
                 else -> {
+                    externalSubCues = emptyList()
+                    currentSubFile = null
+                    lastRenderedCueKey = ""
+                    playerView.subtitleView?.setCues(emptyList())
                     trackSelector.parameters = trackSelector.parameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                         .build()
                 }
@@ -1302,12 +1314,14 @@ class PlayerActivity : Activity() {
     }
 
     private fun showSubtitleSyncMenu() {
-        val deltas = longArrayOf(-2000L, -500L, 500L, 2000L, 0L)
+        val deltas = longArrayOf(-5000L, -2000L, -500L, 500L, 2000L, 5000L, 0L)
         val labels = listOf(
+            "Earlier  -5.0s",
             "Earlier  -2.0s",
             "Earlier  -0.5s",
             "Later    +0.5s",
             "Later    +2.0s",
+            "Later    +5.0s",
             "Reset    (0.0s)"
         )
         val sec = subtitleOffsetMs / 1000.0
@@ -1315,44 +1329,58 @@ class PlayerActivity : Activity() {
         TvMenuDialog.showOptions(this, "Subtitle Sync · Current $sign%.1fs".format(sec), labels) { which ->
             val d = deltas[which]
             subtitleOffsetMs = if (d == 0L) 0L else subtitleOffsetMs + d
-            val baseFile = currentSubFile ?: return@showOptions
-            val shifted = OpenSubtitlesClient.shiftSubtitleFile(baseFile, cacheDir, subtitleOffsetMs)
-            attachSubtitleFile(shifted, currentSubLang)
+            updateExternalSubtitles(force = true)
+            showHud(autoHide = true)
         }
     }
 
     private fun attachSubtitleFile(file: java.io.File, lang: String) {
         val exo = player ?: return
-        val pos = exo.currentPosition.coerceAtLeast(lastKnownPosMs).coerceAtLeast(0L)
-        val head = try { file.readText().take(32) } catch (_: Exception) { "" }
-        val mime = if (head.contains("WEBVTT", ignoreCase = true)) {
-            MimeTypes.TEXT_VTT
-        } else {
-            MimeTypes.APPLICATION_SUBRIP
+        val parsed = OpenSubtitlesClient.parseSubtitleFile(file)
+        if (parsed.isEmpty()) {
+            Toast.makeText(this, "No readable subtitle cues found", Toast.LENGTH_SHORT).show()
+            return
         }
-        val subConfig = ExoMediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
-            .setMimeType(mime)
-            .setLanguage(lang)
-            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-            .build()
-        val updatedItem = ExoMediaItem.Builder()
-            .setUri(mediaUrl)
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(mediaTitle).build())
-            .setSubtitleConfigurations(listOf(subConfig))
-            .build()
+        externalSubCues = parsed
+        lastRenderedCueKey = ""
         trackSelector.parameters = trackSelector.parameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setPreferredTextLanguage(lang)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
-        playerView.subtitleView?.setCues(emptyList())
-        loadingSpinner.visibility = View.VISIBLE
-        exo.stop()
-        exo.clearMediaItems()
-        exo.setMediaItem(updatedItem, pos)
-        exo.prepare()
+        updateExternalSubtitles(force = true)
         exo.playWhenReady = true
         showHud(autoHide = true)
+    }
+
+    private fun updateExternalSubtitles(force: Boolean = false) {
+        val cues = externalSubCues
+        if (cues.isEmpty()) return
+        val exo = player ?: return
+        val pos = if (isScrubbing) scrubTargetMs else exo.currentPosition.coerceAtLeast(0L)
+        val targetMs = (pos + subtitleOffsetMs).coerceAtLeast(0L)
+
+        // Binary search for the first cue with startMs > targetMs, then scan backwards for overlaps
+        var lo = 0
+        var hi = cues.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cues[mid].startMs <= targetMs) lo = mid + 1 else hi = mid
+        }
+        val activeTexts = ArrayList<String>(2)
+        var i = lo - 1
+        while (i >= 0 && targetMs - cues[i].startMs <= 30_000L) {
+            if (targetMs in cues[i].startMs..cues[i].endMs) {
+                activeTexts.add(0, cues[i].text)
+            }
+            i--
+        }
+        val key = activeTexts.joinToString("\n---\n")
+        if (!force && key == lastRenderedCueKey) return
+        lastRenderedCueKey = key
+        val mediaCues = activeTexts.map { txt ->
+            androidx.media3.common.text.Cue.Builder().setText(txt).build()
+        }
+        playerView.subtitleView?.setCues(mediaCues)
     }
 
     private fun showOpenSubtitlesPicker() {
@@ -1424,7 +1452,10 @@ class PlayerActivity : Activity() {
         mediaUrl = next.url
         mediaTitle = next.title
         currentSubFile = null
+        externalSubCues = emptyList()
+        lastRenderedCueKey = ""
         subtitleOffsetMs = 0L
+        playerView.subtitleView?.setCues(emptyList())
         tvHudTitle.text = mediaTitle
         btnNextEp.visibility = if (hasNextEpisode()) View.VISIBLE else View.GONE
         btnFloatingNextEp.visibility = View.GONE
