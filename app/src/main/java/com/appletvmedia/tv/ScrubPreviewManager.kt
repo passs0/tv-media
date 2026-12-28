@@ -291,7 +291,7 @@ class ScrubPreviewManager {
         private const val BUCKET_MS = 5_000L
         private const val TARGET_STEP_MS = 10_000L
         private const val MAX_PRELOAD_SAMPLES = 180
-        private const val PRELOAD_WORKERS = 3
+        private const val PRELOAD_WORKERS = 1
         private const val PRELOAD_W = 200
         private const val PRELOAD_H = 112
         private const val THUMB_W = 320

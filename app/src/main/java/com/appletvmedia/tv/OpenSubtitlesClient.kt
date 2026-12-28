@@ -22,7 +22,7 @@ object OpenSubtitlesClient {
     )
 
     fun parseSeasonEpisode(title: String): Pair<Int, Int> {
-        val m = Regex("[Ss](\\d{1,2})(?:\\s*[·\\-]\\s*)?[Ee](\\d{1,3})").find(title)
+        val m = Regex("[Ss](\\d{1,2})\\s*[·\\-]?\\s*[Ee](\\d{1,3})").find(title)
             ?: Regex("第\\s*(\\d{1,2})\\s*季\\s*[·\\-]?\\s*第\\s*(\\d{1,3})\\s*集").find(title)
         if (m != null) {
             return Pair(

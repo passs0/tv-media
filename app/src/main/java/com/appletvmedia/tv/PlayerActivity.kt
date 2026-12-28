@@ -1347,6 +1347,8 @@ class PlayerActivity : Activity() {
             .build()
         playerView.subtitleView?.setCues(emptyList())
         loadingSpinner.visibility = View.VISIBLE
+        exo.stop()
+        exo.clearMediaItems()
         exo.setMediaItem(updatedItem, pos)
         exo.prepare()
         exo.playWhenReady = true
