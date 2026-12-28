@@ -1323,8 +1323,7 @@ class PlayerActivity : Activity() {
 
     private fun attachSubtitleFile(file: java.io.File, lang: String) {
         val exo = player ?: return
-        val pos = exo.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = exo.playWhenReady
+        val pos = exo.currentPosition.coerceAtLeast(lastKnownPosMs).coerceAtLeast(0L)
         val head = try { file.readText().take(32) } catch (_: Exception) { "" }
         val mime = if (head.contains("WEBVTT", ignoreCase = true)) {
             MimeTypes.TEXT_VTT
@@ -1342,11 +1341,16 @@ class PlayerActivity : Activity() {
             .setSubtitleConfigurations(listOf(subConfig))
             .build()
         trackSelector.parameters = trackSelector.parameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(lang)
             .build()
+        playerView.subtitleView?.setCues(emptyList())
+        loadingSpinner.visibility = View.VISIBLE
         exo.setMediaItem(updatedItem, pos)
         exo.prepare()
-        exo.playWhenReady = wasPlaying
+        exo.playWhenReady = true
+        showHud(autoHide = true)
     }
 
     private fun showOpenSubtitlesPicker() {
