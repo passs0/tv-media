@@ -38,7 +38,8 @@ object SharedHttp {
 class WebDavRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("appletvmedia_prefs", Context.MODE_PRIVATE)
-    private val cacheFile = File(context.cacheDir, "library_v1.json")
+    private val legacyCacheFile = File(context.cacheDir, "library_v1.json")
+    private val libraryFile = File(context.filesDir, "library_v1.json")
     private val scraperPool = Executors.newFixedThreadPool(8)
     private val httpClient = SharedHttp.client
 
@@ -313,9 +314,20 @@ class WebDavRepository(private val context: Context) {
     }
 
     fun applyCandidate(item: MediaItem, c: MatchCandidate, movies: List<MediaItem>, series: List<MediaItem>) {
+        val metaJson = JSONObject().apply {
+            put("title", c.title)
+            put("year", c.year)
+            put("posterUrl", c.posterUrl)
+            put("backdropUrl", c.backdropUrl)
+            put("overview", c.overview)
+            put("genre", c.genre)
+            put("runtime", c.runtime)
+        }.toString()
         prefs.edit()
             .remove("local_${item.id}")
+            .putBoolean("manual_${item.id}", true)
             .putString("override_${item.id}", c.title)
+            .putString("meta_${item.id}", metaJson)
             .apply()
         item.title = c.title
         item.year = c.year
@@ -330,7 +342,9 @@ class WebDavRepository(private val context: Context) {
     fun useLocalMetadata(item: MediaItem, movies: List<MediaItem>, series: List<MediaItem>) {
         prefs.edit()
             .putBoolean("local_${item.id}", true)
+            .remove("manual_${item.id}")
             .remove("override_${item.id}")
+            .remove("meta_${item.id}")
             .apply()
         val (cleanName, year) = cleanTitleAndYear(item.rawName)
         item.title = cleanName.ifEmpty { item.rawName }
@@ -344,24 +358,93 @@ class WebDavRepository(private val context: Context) {
     }
 
     fun fixMatch(item: MediaItem, query: String, movies: List<MediaItem>, series: List<MediaItem>) {
-        prefs.edit().putString("override_${item.id}", query).apply()
+        prefs.edit()
+            .putString("override_${item.id}", query)
+            .putBoolean("manual_${item.id}", true)
+            .apply()
         item.title = query
         item.posterUrl = ""
         item.backdropUrl = ""
         item.overview = ""
         item.genre = ""
         item.year = ""
-        scrapeMetadata(item)
+        scrapeMetadata(item, force = true)
+        saveSavedMeta(item)
         saveLibraryCache(movies, series)
+    }
+
+    private fun saveSavedMeta(item: MediaItem) {
+        val metaJson = JSONObject().apply {
+            put("title", item.title)
+            put("year", item.year)
+            put("posterUrl", item.posterUrl)
+            put("backdropUrl", item.backdropUrl)
+            put("overview", item.overview)
+            put("genre", item.genre)
+            put("runtime", item.runtime)
+        }.toString()
+        prefs.edit().putString("meta_${item.id}", metaJson).apply()
+    }
+
+    private fun applySavedMeta(item: MediaItem) {
+        val raw = prefs.getString("meta_${item.id}", null) ?: return
+        try {
+            val o = JSONObject(raw)
+            val t = o.optString("title").trim()
+            if (t.isNotEmpty()) item.title = t
+            val y = o.optString("year").trim()
+            if (y.isNotEmpty()) item.year = y
+            val p = o.optString("posterUrl").trim()
+            if (p.isNotEmpty()) item.posterUrl = p
+            val b = o.optString("backdropUrl").trim()
+            if (b.isNotEmpty()) item.backdropUrl = b
+            val ov = o.optString("overview").trim()
+            if (ov.isNotEmpty()) item.overview = ov
+            val g = o.optString("genre").trim()
+            if (g.isNotEmpty()) item.genre = g
+            val r = o.optString("runtime").trim()
+            if (r.isNotEmpty()) item.runtime = r
+        } catch (_: Exception) {}
     }
 
     private val defaultHost: String by lazy { context.getString(R.string.default_dav_host) }
     private val defaultUser: String by lazy { context.getString(R.string.default_dav_user) }
     private val defaultPass: String by lazy { context.getString(R.string.default_dav_pass) }
 
-    val host: String get() = prefs.getString("dav_host", defaultHost) ?: defaultHost
+    val host: String get() = (prefs.getString("dav_host", defaultHost) ?: defaultHost).trimEnd('/')
     val username: String get() = prefs.getString("dav_user", defaultUser) ?: defaultUser
     val password: String get() = prefs.getString("dav_pass", defaultPass) ?: defaultPass
+
+    var subtitleTextSizeSp: Float
+        get() = prefs.getFloat("sub_text_size_sp", 26f)
+        set(value) = prefs.edit().putFloat("sub_text_size_sp", value).apply()
+
+    var defaultSubtitleLang: String
+        get() = prefs.getString("sub_default_lang", "eng") ?: "eng"
+        set(value) = prefs.edit().putString("sub_default_lang", value).apply()
+
+    var autoPlayNextEpisode: Boolean
+        get() = prefs.getBoolean("auto_play_next", true)
+        set(value) = prefs.edit().putBoolean("auto_play_next", value).apply()
+
+    var preferSoftwareDecoder: Boolean
+        get() = prefs.getBoolean("prefer_sw_decoder", false)
+        set(value) = prefs.edit().putBoolean("prefer_sw_decoder", value).apply()
+
+    fun saveWebDavConfig(newHost: String, newUser: String, newPass: String) {
+        val cleanHost = newHost.trim().trimEnd('/')
+        prefs.edit()
+            .putString("dav_host", cleanHost)
+            .putString("dav_user", newUser.trim())
+            .putString("dav_pass", newPass)
+            .apply()
+    }
+
+    fun clearLibraryCache() {
+        try {
+            File(context.cacheDir, "img_cache").deleteRecursively()
+        } catch (_: Exception) {}
+    }
 
     fun authHeader(): String {
         val raw = "$username:$password"
@@ -369,15 +452,24 @@ class WebDavRepository(private val context: Context) {
     }
 
     fun loadCachedLibrary(): Pair<List<MediaItem>, List<MediaItem>> {
+        val file = when {
+            libraryFile.exists() -> libraryFile
+            legacyCacheFile.exists() -> legacyCacheFile
+            else -> return Pair(emptyList(), emptyList())
+        }
         val raw = try {
-            if (cacheFile.exists()) cacheFile.readText() else return Pair(emptyList(), emptyList())
+            file.readText()
         } catch (_: Exception) {
             return Pair(emptyList(), emptyList())
+        }
+        if (file === legacyCacheFile && !libraryFile.exists()) {
+            try { libraryFile.writeText(raw) } catch (_: Exception) {}
         }
         return try {
             val root = JSONObject(raw)
             val movies = parseJsonList(root.optJSONArray("movies"))
             val series = parseJsonList(root.optJSONArray("series"))
+            (movies + series).forEach { applySavedMeta(it) }
             applyProgress(movies)
             applyProgress(series)
             Pair(smartSort(groupDuplicateMovies(movies)), smartSort(mergeDuplicateSeries(series)))
@@ -462,6 +554,10 @@ class WebDavRepository(private val context: Context) {
 
         val movieEntries = propfind("$host/Movies/").filter { !isSkippedDir(it.name) && !isJunkName(it.name) }
         val seriesEntries = propfind("$host/Series/").filter { !isSkippedDir(it.name) && !isJunkName(it.name) }
+        if (movieEntries.isEmpty() && seriesEntries.isEmpty() && (oldM.isNotEmpty() || oldS.isNotEmpty())) {
+            onPartialReady(oldM, oldS)
+            return
+        }
 
         val movies = java.util.Collections.synchronizedList(mutableListOf<MediaItem>())
         val series = java.util.Collections.synchronizedList(mutableListOf<MediaItem>())
@@ -542,6 +638,7 @@ class WebDavRepository(private val context: Context) {
             }
             val ov = prefs.getString("override_${item.id}", null)
             if (!ov.isNullOrEmpty()) item.title = ov
+            applySavedMeta(item)
         }
         applyProgress(sortedMovies)
         applyProgress(sortedSeries)
@@ -550,6 +647,8 @@ class WebDavRepository(private val context: Context) {
         val all = sortedMovies + sortedSeries
         val toScrape = all.filter {
             !prefs.getBoolean("local_${it.id}", false) &&
+                !prefs.getBoolean("manual_${it.id}", false) &&
+                !prefs.contains("override_${it.id}") &&
                 (it.posterUrl.isEmpty() || it.overview.isEmpty() || it.overview.startsWith("Starring "))
         }
         if (toScrape.isEmpty()) {
@@ -566,9 +665,11 @@ class WebDavRepository(private val context: Context) {
     ) {
         val toScrape = (movies + series).filter {
             !prefs.getBoolean("local_${it.id}", false) &&
+                !prefs.getBoolean("manual_${it.id}", false) &&
+                !prefs.contains("override_${it.id}") &&
                 (it.posterUrl.isEmpty() || it.overview.isEmpty() || it.overview.startsWith("Starring ") ||
                     !it.backdropUrl.contains("image.tmdb.org") ||
-                    (!prefs.getBoolean("tmdb_en_${it.id}", false) && !prefs.contains("override_${it.id}")))
+                    !prefs.getBoolean("tmdb_en_${it.id}", false))
         }
         if (toScrape.isEmpty()) return
         scrapeBatch(toScrape, movies, series, onUpdated)
@@ -804,12 +905,12 @@ class WebDavRepository(private val context: Context) {
         return Pair(titlePart.ifEmpty { raw }, year)
     }
 
-    private fun scrapeMetadata(item: MediaItem) {
-        if (prefs.getBoolean("local_${item.id}", false)) return
+    private fun scrapeMetadata(item: MediaItem, force: Boolean = false) {
+        if (!force && (prefs.getBoolean("local_${item.id}", false) || prefs.getBoolean("manual_${item.id}", false))) return
         if (item.overview.startsWith("Starring ")) item.overview = ""
         val hasTmdb = item.backdropUrl.contains("image.tmdb.org")
         val hasTmdbTitle = prefs.getBoolean("tmdb_en_${item.id}", false) || prefs.contains("override_${item.id}")
-        if (hasTmdb && hasTmdbTitle && item.posterUrl.isNotEmpty() && item.overview.isNotEmpty()) return
+        if (!force && hasTmdb && hasTmdbTitle && item.posterUrl.isNotEmpty() && item.overview.isNotEmpty()) return
         try {
             val cleanQueryTitle = item.title
                 .replace(Regex("\\b(bd|bdrip|movie)\\b", RegexOption.IGNORE_CASE), " ")
@@ -1006,7 +1107,7 @@ class WebDavRepository(private val context: Context) {
             val root = JSONObject()
             root.put("movies", toJsonArray(movies))
             root.put("series", toJsonArray(series))
-            cacheFile.writeText(root.toString())
+            libraryFile.writeText(root.toString())
         } catch (_: Exception) {
         }
     }

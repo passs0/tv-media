@@ -337,7 +337,7 @@ class DetailActivity : Activity() {
 
     private fun playEpisode(ep: EnrichedEpisode) {
         val sortedEps = allEpisodes.map {
-            EpisodeItem("${item.title} · S%02dE%02d ${it.name}".format(it.season, it.number), it.ep.url)
+            EpisodeItem("${item.title} · S${it.season} E${it.number} · ${it.name}", it.ep.url)
         }
         PlaybackQueue.episodes = sortedEps
         PlaybackQueue.index = allEpisodes.indexOfFirst { it.ep.url == ep.ep.url }
@@ -346,7 +346,7 @@ class DetailActivity : Activity() {
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra("id", item.id)
-                .putExtra("title", "${item.title} · S%02dE%02d ${ep.name}".format(ep.season, ep.number))
+                .putExtra("title", "${item.title} · S${ep.season} E${ep.number} · ${ep.name}")
                 .putExtra("url", ep.ep.url)
                 .putExtra("pos", pos)
                 .putExtra("isSeries", true)

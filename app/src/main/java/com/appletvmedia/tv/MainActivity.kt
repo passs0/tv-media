@@ -156,7 +156,7 @@ class MainActivity : Activity() {
         navRecent.setOnClickListener { switchSection(Section.RECENT, navRecent) }
         navMovies.setOnClickListener { switchSection(Section.MOVIES, navMovies) }
         navSeries.setOnClickListener { switchSection(Section.SERIES, navSeries) }
-        navSettings.setOnClickListener { showSyncDialog() }
+        navSettings.setOnClickListener { showSettingsDialog() }
 
         btnHeroPlay.setOnClickListener { heroItem?.let { openMedia(it) } }
         btnHeroPlay.setOnFocusChangeListener { v, hasFocus ->
@@ -312,9 +312,18 @@ class MainActivity : Activity() {
     }
 
     private fun refreshContinueRow() {
+        val seenIds = HashSet<String>()
+        val seenTitles = HashSet<String>()
+        val seenUrls = HashSet<String>()
         val cw = (moviesList + seriesList)
             .filter { !it.isWatched && it.positionMs > 1000L }
             .sortedByDescending { it.lastPlayedAt }
+            .filter { item ->
+                val epUrl = repo.lastEpisode(item.id).first.ifEmpty { item.streamUrl }
+                seenIds.add(item.id) &&
+                    seenTitles.add(item.title.lowercase().trim()) &&
+                    (epUrl.isEmpty() || seenUrls.add(epUrl))
+            }
         sectionContinue.visibility = if (cw.isEmpty()) View.GONE else View.VISIBLE
         continueAdapter.submit(cw)
         for (item in cw.take(3).reversed()) {
@@ -410,9 +419,14 @@ class MainActivity : Activity() {
         val (epUrl, epTitle) = repo.lastEpisode(item.id)
         val art = item.backdropUrl.ifEmpty { item.posterUrl }
         if (item.isSeries && epUrl.isNotEmpty() && item.positionMs > 1000L) {
-            PlaybackQueue.episodes = item.episodes.map { EpisodeItem("${item.title} · ${it.title}", it.url) }
-            PlaybackQueue.index = item.episodes.indexOfFirst { it.url == epUrl }
-            launchPlayer(item.id, epTitle.ifEmpty { item.title }, epUrl, item.positionMs, true, art)
+            PlaybackQueue.episodes = item.episodes.mapIndexed { idx, it ->
+                EpisodeItem(EpisodeNameFormatter.formatQueueEpisodeTitle(item.title, it.title, idx + 1), it.url)
+            }
+            val matchIdx = item.episodes.indexOfFirst { it.url == epUrl }
+            PlaybackQueue.index = matchIdx
+            val cleanTitle = PlaybackQueue.episodes.getOrNull(matchIdx)?.title
+                ?: EpisodeNameFormatter.formatQueueEpisodeTitle(item.title, epTitle.ifEmpty { item.title }, 1)
+            launchPlayer(item.id, cleanTitle, epUrl, item.positionMs, true, art)
         } else if (epUrl.isNotEmpty() && item.positionMs > 1000L) {
             PlaybackQueue.episodes = emptyList()
             PlaybackQueue.index = -1
@@ -452,6 +466,248 @@ class MainActivity : Activity() {
                 .putExtra("isSeries", isSeries)
                 .putExtra("art", artUrl)
         )
+    }
+
+    private fun showSettingsDialog() {
+        val hostSummary = repo.host.ifEmpty { "Not configured" }
+        val traktStatus = if (trakt.isSignedIn) "Connected" else "Not signed in"
+        TvMenuDialog.showOptions(
+            this,
+            "Settings",
+            listOf(
+                "WebDAV Server · $hostSummary",
+                "Subtitles & Playback",
+                "Trakt & Sync · $traktStatus",
+                "Rescan WebDAV Library",
+                "Clear Library Cache & Rescan"
+            )
+        ) { which ->
+            when (which) {
+                0 -> showWebDavSettingsDialog()
+                1 -> showPlaybackSettingsDialog()
+                2 -> showSyncDialog()
+                3 -> triggerRescan()
+                4 -> {
+                    repo.clearLibraryCache()
+                    triggerRescan()
+                }
+            }
+        }
+    }
+
+    private fun showWebDavSettingsDialog() {
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val etHost = EditText(this).apply {
+            hint = "WebDAV URL (e.g. https://dav.mypikpak.com)"
+            setText(repo.host)
+            setSingleLine(true)
+        }
+        val etUser = EditText(this).apply {
+            hint = "Username"
+            setText(repo.username)
+            setSingleLine(true)
+        }
+        val etPass = EditText(this).apply {
+            hint = "Password"
+            setText(repo.password)
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        container.addView(etHost)
+        container.addView(etUser)
+        container.addView(etPass)
+
+        AlertDialog.Builder(this)
+            .setTitle("WebDAV Server")
+            .setView(container)
+            .setPositiveButton("Save & Rescan") { _, _ ->
+                val newHost = etHost.text?.toString().orEmpty().trim()
+                if (newHost.isEmpty()) {
+                    android.widget.Toast.makeText(this, "WebDAV URL cannot be empty", android.widget.Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                repo.saveWebDavConfig(
+                    newHost,
+                    etUser.text?.toString().orEmpty(),
+                    etPass.text?.toString().orEmpty()
+                )
+                repo.clearLibraryCache()
+                triggerRescan()
+            }
+            .setNeutralButton("Phone QR Setup") { _, _ -> showWebDavQrDialog() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWebDavQrDialog() {
+        val ip = TraktClient.getLocalIpAddress()
+        val setupUrl = "http://$ip:8766"
+        val qrBmp = TraktClient.makeQrBitmap(setupUrl, 340)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(40, 24, 40, 16)
+        }
+        val iv = ImageView(this).apply {
+            setImageBitmap(qrBmp)
+            layoutParams = LinearLayout.LayoutParams(340, 340)
+        }
+        val tv = TextView(this).apply {
+            text = "Scan QR on your phone (same Wi-Fi) or open:\n$setupUrl\n\nEnter your WebDAV URL, username, and password."
+            textSize = 14f
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, 18, 0, 0)
+        }
+        container.addView(iv)
+        container.addView(tv)
+
+        var dialog: AlertDialog? = null
+        var server: java.net.ServerSocket? = null
+        try {
+            server = java.net.ServerSocket(8766)
+            val ss = server
+            Thread {
+                while (!ss.isClosed) {
+                    try {
+                        val sock = ss.accept()
+                        val reader = sock.getInputStream().bufferedReader()
+                        val requestLine = reader.readLine() ?: ""
+                        var contentLen = 0
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("Content-Length:", true)) {
+                                contentLen = h.substringAfter(":").trim().toIntOrNull() ?: 0
+                            }
+                        }
+                        if (requestLine.startsWith("POST")) {
+                            val buf = CharArray(contentLen)
+                            var read = 0
+                            while (read < contentLen) {
+                                val r = reader.read(buf, read, contentLen - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                            val body = String(buf, 0, read)
+                            val params = body.split("&").associate {
+                                val kv = it.split("=", limit = 2)
+                                val k = java.net.URLDecoder.decode(kv[0], "UTF-8")
+                                val v = if (kv.size > 1) java.net.URLDecoder.decode(kv[1], "UTF-8") else ""
+                                k to v
+                            }
+                            val newHost = params["host"].orEmpty().trim()
+                            val newUser = params["user"].orEmpty().trim()
+                            val newPass = params["pass"].orEmpty()
+                            val respHtml = "<html><body style='font-family:sans-serif;background:#111;color:#fff;padding:32px;text-align:center'><h2>Saved!</h2><p>Your TV is now rescanning WebDAV.</p></body></html>"
+                            val httpResp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${respHtml.toByteArray().size}\r\nConnection: close\r\n\r\n$respHtml"
+                            sock.getOutputStream().write(httpResp.toByteArray())
+                            sock.close()
+                            if (newHost.isNotEmpty()) {
+                                runOnUiThread {
+                                    repo.saveWebDavConfig(newHost, newUser, newPass)
+                                    repo.clearLibraryCache()
+                                    dialog?.dismiss()
+                                    triggerRescan()
+                                }
+                                break
+                            }
+                        } else {
+                            val curHost = repo.host.replace("\"", "&quot;")
+                            val curUser = repo.username.replace("\"", "&quot;")
+                            val formHtml = """
+                                <html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>
+                                <body style='font-family:-apple-system,sans-serif;background:#111;color:#fff;padding:24px;max-width:440px;margin:auto'>
+                                <h2>Apple TV Media · WebDAV</h2>
+                                <form method='POST'>
+                                <label>WebDAV URL</label><br>
+                                <input name='host' value='$curHost' placeholder='https://dav.mypikpak.com' style='width:100%;padding:10px;margin:6px 0 14px;border-radius:8px;border:1px solid #444;background:#222;color:#fff'><br>
+                                <label>Username</label><br>
+                                <input name='user' value='$curUser' style='width:100%;padding:10px;margin:6px 0 14px;border-radius:8px;border:1px solid #444;background:#222;color:#fff'><br>
+                                <label>Password</label><br>
+                                <input name='pass' type='password' placeholder='Enter password' style='width:100%;padding:10px;margin:6px 0 18px;border-radius:8px;border:1px solid #444;background:#222;color:#fff'><br>
+                                <button type='submit' style='width:100%;padding:12px;border-radius:10px;border:none;background:#fff;color:#000;font-weight:600;font-size:16px'>Save & Rescan</button>
+                                </form></body></html>
+                            """.trimIndent()
+                            val httpResp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${formHtml.toByteArray().size}\r\nConnection: close\r\n\r\n$formHtml"
+                            sock.getOutputStream().write(httpResp.toByteArray())
+                            sock.close()
+                        }
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }.start()
+        } catch (_: Exception) {}
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("WebDAV Phone Setup")
+            .setView(container)
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { try { server?.close() } catch (_: Exception) {} }
+            .show()
+    }
+
+    private fun showPlaybackSettingsDialog() {
+        val langLabel = when (repo.defaultSubtitleLang) {
+            "eng" -> "English"
+            "zht" -> "Traditional Chinese"
+            "chi" -> "Simplified Chinese"
+            "jpn" -> "Japanese"
+            "kor" -> "Korean"
+            "off" -> "Off"
+            else -> repo.defaultSubtitleLang.uppercase()
+        }
+        val sizeLabel = when (repo.subtitleTextSizeSp.toInt()) {
+            22 -> "Small"
+            26 -> "Medium"
+            32 -> "Large"
+            38 -> "Extra Large"
+            else -> "${repo.subtitleTextSizeSp.toInt()}sp"
+        }
+        val autoNextLabel = if (repo.autoPlayNextEpisode) "On" else "Off"
+        val decoderLabel = if (repo.preferSoftwareDecoder) "Software Fallback" else "Hardware (Default)"
+
+        TvMenuDialog.showOptions(
+            this,
+            "Subtitles & Playback",
+            listOf(
+                "Default Subtitle Language · $langLabel",
+                "Subtitle Size · $sizeLabel",
+                "Auto-Play Next Episode · $autoNextLabel",
+                "Video Decoder · $decoderLabel"
+            )
+        ) { which ->
+            when (which) {
+                0 -> {
+                    val codes = listOf("eng", "zht", "chi", "jpn", "kor", "off")
+                    val names = listOf("English", "Traditional Chinese", "Simplified Chinese", "Japanese", "Korean", "Off")
+                    TvMenuDialog.showOptions(this, "Default Subtitle Language", names) { idx ->
+                        repo.defaultSubtitleLang = codes[idx]
+                        showPlaybackSettingsDialog()
+                    }
+                }
+                1 -> {
+                    val sizes = listOf(22f, 26f, 32f, 38f)
+                    val names = listOf("Small (22sp)", "Medium (26sp)", "Large (32sp)", "Extra Large (38sp)")
+                    TvMenuDialog.showOptions(this, "Subtitle Size", names) { idx ->
+                        repo.subtitleTextSizeSp = sizes[idx]
+                        showPlaybackSettingsDialog()
+                    }
+                }
+                2 -> {
+                    repo.autoPlayNextEpisode = !repo.autoPlayNextEpisode
+                    showPlaybackSettingsDialog()
+                }
+                3 -> {
+                    repo.preferSoftwareDecoder = !repo.preferSoftwareDecoder
+                    showPlaybackSettingsDialog()
+                }
+            }
+        }
     }
 
     private fun showSyncDialog() {

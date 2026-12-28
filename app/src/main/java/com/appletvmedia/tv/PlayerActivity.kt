@@ -32,6 +32,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
@@ -39,8 +40,13 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 
@@ -89,6 +95,7 @@ class PlayerActivity : Activity() {
 
     private lateinit var scrubPreviewManager: ScrubPreviewManager
     private lateinit var screenshotServer: ScreenshotShareServer
+    private lateinit var loadingSpinner: ProgressBar
 
     private var isScrubbing = false
     private var actionsVisible = false
@@ -100,6 +107,8 @@ class PlayerActivity : Activity() {
     private var introWindow: IntroWindow? = null
     private var introPromptDismissed = false
     private var introResolveGen = 0
+    private var errorRetryCount = 0
+    private var lastKnownPosMs = 0L
 
     private val commitScrubRunnable = Runnable { commitScrub() }
     private val screenshotPurgeTick = object : Runnable {
@@ -114,7 +123,8 @@ class PlayerActivity : Activity() {
                 playNextEpisode()
             } else {
                 val next = nextEpisode()
-                tvStatusPill.text = "Up Next in ${autoNextCountdown}s · ${next?.title?.substringAfter(" · ") ?: ""}"
+                val label = next?.let { EpisodeNameFormatter.shortPromptLabel(it.title) }.orEmpty()
+                tvStatusPill.text = if (label.isNotEmpty()) "Up Next in ${autoNextCountdown}s · $label" else "Up Next in ${autoNextCountdown}s"
                 autoNextCountdown--
                 uiHandler.postDelayed(this, 1000L)
             }
@@ -184,7 +194,7 @@ class PlayerActivity : Activity() {
                         typography.semibold
                     )
                 )
-                setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, repo.subtitleTextSizeSp)
                 setBottomPaddingFraction(0.08f)
                 setApplyEmbeddedStyles(true)
                 setApplyEmbeddedFontSizes(false)
@@ -193,6 +203,15 @@ class PlayerActivity : Activity() {
         root.addView(playerView, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        loadingSpinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            visibility = View.VISIBLE
+        }
+        root.addView(loadingSpinner, FrameLayout.LayoutParams(
+            dp(44), dp(44), Gravity.CENTER
         ))
 
         hudOverlay = buildAppleTvHud(typography, title)
@@ -235,15 +254,51 @@ class PlayerActivity : Activity() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(mapOf("Authorization" to repo.authHeader()))
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
 
-        val renderersFactory = DefaultRenderersFactory(this)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .experimentalSetTextTrackTranscodingEnabled(false)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+            .experimentalParseSubtitlesDuringExtraction(false)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildTextRenderers(
+                context: android.content.Context,
+                output: TextOutput,
+                outputLooper: Looper,
+                extensionRendererMode: Int,
+                out: ArrayList<Renderer>
+            ) {
+                val textRenderer = TextRenderer(output, outputLooper)
+                textRenderer.experimentalSetLegacyDecodingEnabled(true)
+                out.add(textRenderer)
+            }
+        }
             .setEnableDecoderFallback(true)
-        trackSelector = DefaultTrackSelector(this)
+            .apply {
+                if (repo.preferSoftwareDecoder) {
+                    setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                }
+            }
+        trackSelector = DefaultTrackSelector(this).apply {
+            val prefLang = repo.defaultSubtitleLang
+            val builder = buildUponParameters()
+            if (prefLang == "off") {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            } else if (prefLang.isNotEmpty()) {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setPreferredTextLanguage(prefLang)
+            }
+            setParameters(builder)
+        }
 
         val exo = ExoPlayer.Builder(this, renderersFactory)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
         player = exo
         playerView.player = exo
@@ -256,19 +311,25 @@ class PlayerActivity : Activity() {
         if (resumeMs > 5000L) exo.seekTo(resumeMs)
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && mediaId.isNotEmpty()) {
-                    val pos = exo.currentPosition.coerceAtLeast(1500L)
-                    val dur = exo.duration.coerceAtLeast(0L)
-                    if (dur > 0L && mediaUrl != preloadedUrl) {
-                        preloadedUrl = mediaUrl
-                        scrubPreviewManager.preload(dur, pos)
+                loadingSpinner.visibility = if (playbackState == Player.STATE_BUFFERING && !isScrubbing) View.VISIBLE else View.GONE
+                if (playbackState == Player.STATE_READY) {
+                    errorRetryCount = 0
+                    updatePlayPauseLabel()
+                    if (mediaId.isNotEmpty()) {
+                        val pos = exo.currentPosition.coerceAtLeast(1500L)
+                        lastKnownPosMs = pos
+                        val dur = exo.duration.coerceAtLeast(0L)
+                        if (dur > 0L && mediaUrl != preloadedUrl) {
+                            preloadedUrl = mediaUrl
+                            scrubPreviewManager.preload(dur, pos)
+                        }
+                        repo.saveProgress(mediaId, pos, dur, mediaUrl, mediaTitle)
+                        if (trakt.isSignedIn) {
+                            val pct = if (dur > 0L) (pos * 100.0) / dur else 1.0
+                            Thread { trakt.scrobble("start", mediaTitle, mediaIsSeries, pct) }.start()
+                        }
+                        updateHudProgress()
                     }
-                    repo.saveProgress(mediaId, pos, dur, mediaUrl, mediaTitle)
-                    if (trakt.isSignedIn) {
-                        val pct = if (dur > 0L) (pos * 100.0) / dur else 1.0
-                        Thread { trakt.scrobble("start", mediaTitle, mediaIsSeries, pct) }.start()
-                    }
-                    updateHudProgress()
                 } else if (playbackState == Player.STATE_ENDED && mediaId.isNotEmpty()) {
                     playbackEnded = true
                     if (mediaIsSeries) repo.setEpisodeWatched(mediaUrl, true)
@@ -276,11 +337,13 @@ class PlayerActivity : Activity() {
                         Thread { trakt.scrobble("stop", mediaTitle, mediaIsSeries, 100.0) }.start()
                     }
                     if (hasNextEpisode()) {
-                        autoNextCountdown = 5
                         btnNextEp.visibility = View.VISIBLE
                         showHud(autoHide = false)
-                        uiHandler.removeCallbacks(autoNextTick)
-                        uiHandler.post(autoNextTick)
+                        if (repo.autoPlayNextEpisode) {
+                            autoNextCountdown = 5
+                            uiHandler.removeCallbacks(autoNextTick)
+                            uiHandler.post(autoNextTick)
+                        }
                     } else {
                         repo.setWatched(mediaId, true)
                         showHud(autoHide = false)
@@ -288,13 +351,56 @@ class PlayerActivity : Activity() {
                 }
             }
 
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                playerView.keepScreenOn = playWhenReady
-                if (playWhenReady) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    playerView.subtitleView?.setCues(emptyList())
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                android.util.Log.e("PlayerActivity", "Playback error (${error.errorCodeName}): ${error.message}", error)
+                val resumePos = exo.currentPosition.coerceAtLeast(lastKnownPosMs)
+                if (errorRetryCount < 3 && !isFinishing && !isDestroyed) {
+                    errorRetryCount++
+                    loadingSpinner.visibility = View.VISIBLE
+                    tvStatusPill.text = "Reconnecting ($errorRetryCount/3)…"
+                    showHud(autoHide = false)
+                    uiHandler.postDelayed({
+                        if (!isFinishing && !isDestroyed && player === exo) {
+                            exo.seekTo(resumePos)
+                            exo.prepare()
+                            exo.playWhenReady = true
+                        }
+                    }, 1200L * errorRetryCount)
+                } else if (!isFinishing && !isDestroyed) {
+                    loadingSpinner.visibility = View.GONE
+                    val msg = error.cause?.localizedMessage ?: error.localizedMessage ?: error.errorCodeName
+                    TvMenuDialog.showOptions(
+                        this@PlayerActivity,
+                        "Playback Interrupted",
+                        listOf("Retry Playback", "Close Player")
+                    ) { which ->
+                        if (which == 0) {
+                            errorRetryCount = 0
+                            loadingSpinner.visibility = View.VISIBLE
+                            exo.seekTo(resumePos)
+                            exo.prepare()
+                            exo.playWhenReady = true
+                        } else {
+                            finish()
+                        }
+                    }
+                    Toast.makeText(this@PlayerActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playerView.keepScreenOn = true
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 updatePlayPauseLabel()
                 updateMediaSessionState()
                 if (!playWhenReady) showHud(autoHide = false) else showHud(autoHide = true)
@@ -309,6 +415,7 @@ class PlayerActivity : Activity() {
         uiHandler.postDelayed(progressSaveTick, 10_000L)
         uiHandler.postDelayed(screenshotPurgeTick, 60_000L)
         resolveIntroAsync()
+        if (mediaIsSeries) enrichQueueEpisodeNamesAsync()
     }
 
     private fun dp(value: Int): Int =
@@ -743,8 +850,8 @@ class PlayerActivity : Activity() {
         val showNearEnd = next != null && !playbackEnded && !nextPromptDismissed && !isScrubbing &&
             dur > 0L && (dur - pos) in 1L..nearEndThreshold
         if (showNearEnd && next != null) {
-            val epLabel = next.title.substringAfter(" · ").trim()
-            btnFloatingNextEp.text = if (epLabel.isNotEmpty() && epLabel != next.title) {
+            val epLabel = EpisodeNameFormatter.shortPromptLabel(next.title)
+            btnFloatingNextEp.text = if (epLabel.isNotEmpty()) {
                 "Next · $epLabel ⏭"
             } else {
                 "Next Episode ⏭"
@@ -877,6 +984,8 @@ class PlayerActivity : Activity() {
         isScrubbing = false
         scrubPreviewCard.visibility = View.GONE
         ivScrubThumb.setImageDrawable(null)
+        playerView.subtitleView?.setCues(emptyList())
+        lastKnownPosMs = target
         exo?.seekTo(target)
         showHud(autoHide = true)
     }
@@ -1414,8 +1523,63 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun enrichQueueEpisodeNamesAsync() {
+        val showName = mediaTitle.substringBefore(" · ").trim()
+        if (showName.isEmpty() || PlaybackQueue.episodes.isEmpty()) return
+        Thread {
+            try {
+                val q = java.net.URLEncoder.encode(showName, "UTF-8").replace("+", "%20")
+                val req = okhttp3.Request.Builder()
+                    .url("https://api.tvmaze.com/singlesearch/shows?q=$q&embed=episodes")
+                    .build()
+                SharedHttp.client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@Thread
+                    val root = org.json.JSONObject(resp.body?.string().orEmpty())
+                    val epsArr = root.optJSONObject("_embedded")?.optJSONArray("episodes") ?: return@Thread
+                    val map = HashMap<Pair<Int, Int>, String>()
+                    for (i in 0 until epsArr.length()) {
+                        val o = epsArr.getJSONObject(i)
+                        val s = o.optInt("season", 1)
+                        val n = o.optInt("number", 0)
+                        val name = if (o.isNull("name")) "" else o.optString("name").trim()
+                        if (n > 0 && name.isNotEmpty()) map[Pair(s, n)] = name
+                    }
+                    if (map.isEmpty()) return@Thread
+                    val updated = PlaybackQueue.episodes.mapIndexed { idx, ep ->
+                        val (s, e) = OpenSubtitlesClient.parseSeasonEpisode(ep.title)
+                        val officialName = map[Pair(s, e)]
+                        if (!officialName.isNullOrEmpty()) {
+                            EpisodeItem("$showName · S$s E$e · $officialName", ep.url)
+                        } else {
+                            EpisodeItem(EpisodeNameFormatter.formatQueueEpisodeTitle(showName, ep.title, idx + 1), ep.url)
+                        }
+                    }
+                    uiHandler.post {
+                        if (!isFinishing && !isDestroyed) {
+                            PlaybackQueue.episodes = updated
+                            updated.getOrNull(PlaybackQueue.index)?.let { cur ->
+                                mediaTitle = cur.title
+                                tvHudTitle.text = cur.title
+                                updateMediaSessionMeta()
+                            }
+                            updateHudProgress()
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        playerView.onResume()
+    }
+
     override fun onPause() {
         super.onPause()
+        playerView.onPause()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         persistProgress()
         val exo = player
         if (exo != null && trakt.isSignedIn && exo.duration > 0L && !playbackEnded) {
