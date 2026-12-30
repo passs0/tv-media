@@ -193,11 +193,11 @@ class PlayerActivity : Activity() {
                 setStyle(
                     CaptionStyleCompat(
                         Color.WHITE,
-                        Color.argb(166, 0, 0, 0),
                         Color.TRANSPARENT,
-                        CaptionStyleCompat.EDGE_TYPE_NONE,
                         Color.TRANSPARENT,
-                        typography.medium
+                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                        Color.argb(230, 0, 0, 0),
+                        typography.semibold
                     )
                 )
                 setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, repo.subtitleTextSizeSp)
