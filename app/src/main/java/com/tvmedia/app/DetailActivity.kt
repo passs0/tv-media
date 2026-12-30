@@ -208,6 +208,7 @@ class DetailActivity : Activity() {
                 if (ep != null) {
                     val next = !repo.isEpisodeWatched(ep.ep.url)
                     repo.setEpisodeWatched(ep.ep.url, next)
+                    if (next) repo.clearProgressIfEpisode(item.id, ep.ep.url)
                     updateWatchedBtn()
                     epAdapter.notifyDataSetChanged()
                 } else {
@@ -291,7 +292,9 @@ class DetailActivity : Activity() {
             when (idx) {
                 0 -> playEpisode(ep)
                 1 -> {
-                    repo.setEpisodeWatched(ep.ep.url, !epWatched)
+                    val next = !epWatched
+                    repo.setEpisodeWatched(ep.ep.url, next)
+                    if (next) repo.clearProgressIfEpisode(item.id, ep.ep.url)
                     updateWatchedBtn()
                     epAdapter.notifyDataSetChanged()
                 }

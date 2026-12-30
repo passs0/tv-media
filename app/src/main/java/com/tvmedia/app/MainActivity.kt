@@ -904,7 +904,10 @@ class MainActivity : Activity() {
                             showCustomMatchQueryDialog(item, searchQuery)
                             return@showOptions
                         }
-                        candidates.size + 1 -> repo.useLocalMetadata(item, moviesList, seriesList)
+                        candidates.size + 1 -> {
+                            repo.useLocalMetadata(item, moviesList, seriesList)
+                            refreshContinueRow()
+                        }
                         candidates.size + 2 -> {
                             val next = !item.isWatched
                             repo.setWatched(item.id, next)
@@ -912,7 +915,10 @@ class MainActivity : Activity() {
                             if (next) item.positionMs = 0L
                             refreshContinueRow()
                         }
-                        else -> repo.applyCandidate(item, candidates[which], moviesList, seriesList)
+                        else -> {
+                            repo.applyCandidate(item, candidates[which], moviesList, seriesList)
+                            refreshContinueRow()
+                        }
                     }
                     refreshItemInPlace(item)
                 }

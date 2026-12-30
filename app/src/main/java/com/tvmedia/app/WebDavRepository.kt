@@ -499,6 +499,14 @@ class WebDavRepository(private val context: Context) {
         prefs.edit().putBoolean("ep_watched_${epUrl.hashCode()}", watched).apply()
     }
 
+    fun clearProgressIfEpisode(id: String, epUrl: String) {
+        if (epUrl.isEmpty()) return
+        val lastUrl = prefs.getString("ep_url_$id", "") ?: ""
+        if (lastUrl == epUrl) {
+            prefs.edit().putLong("pos_$id", 0L).apply()
+        }
+    }
+
     fun isEpisodeWatched(epUrl: String): Boolean =
         epUrl.isNotEmpty() && prefs.getBoolean("ep_watched_${epUrl.hashCode()}", false)
 
@@ -520,12 +528,14 @@ class WebDavRepository(private val context: Context) {
 
     fun applyProgress(items: List<MediaItem>) {
         for (item in items) {
-            item.positionMs = prefs.getLong("pos_${item.id}", 0L)
+            val epUrl = prefs.getString("ep_url_${item.id}", "").orEmpty()
+            val lastEpWatched = item.isSeries && epUrl.isNotEmpty() && isEpisodeWatched(epUrl)
+            item.positionMs = if (lastEpWatched) 0L else prefs.getLong("pos_${item.id}", 0L)
             item.durationMs = prefs.getLong("dur_${item.id}", 0L)
             item.lastPlayedAt = prefs.getLong("ts_${item.id}", 0L)
             item.lastEpisodeLabel = if (item.isSeries) {
                 val epRaw = prefs.getString("ep_title_${item.id}", "").orEmpty()
-                    .ifEmpty { prefs.getString("ep_url_${item.id}", "").orEmpty() }
+                    .ifEmpty { epUrl }
                 formatEpisodeLabel(epRaw)
             } else ""
             val watchedEps = if (item.isSeries && item.episodes.isNotEmpty()) {
