@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -160,18 +160,24 @@ class MainActivity : Activity() {
 
         btnHeroPlay.setOnClickListener { heroItem?.let { openMedia(it) } }
         btnHeroPlay.setOnFocusChangeListener { v, hasFocus ->
-            val s = if (hasFocus) 1.10f else 1.0f
-            v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+            val s = if (hasFocus) 1.07f else 1.0f
+            v.animate().scaleX(s).scaleY(s).setDuration(140)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            v.elevation = if (hasFocus) 14f else 0f
         }
         btnHeroMatch.setOnClickListener { heroItem?.let { showEditMatchDialog(it) } }
         btnHeroMatch.setOnFocusChangeListener { v, hasFocus ->
-            val s = if (hasFocus) 1.12f else 1.0f
-            v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+            val s = if (hasFocus) 1.10f else 1.0f
+            v.animate().scaleX(s).scaleY(s).setDuration(140)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            (v as? ImageView)?.setColorFilter(if (hasFocus) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
         btnHeroRescan.setOnClickListener { triggerRescan() }
         btnHeroRescan.setOnFocusChangeListener { v, hasFocus ->
-            val s = if (hasFocus) 1.12f else 1.0f
-            v.animate().scaleX(s).scaleY(s).setDuration(120).start()
+            val s = if (hasFocus) 1.10f else 1.0f
+            v.animate().scaleX(s).scaleY(s).setDuration(140)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            (v as? ImageView)?.setColorFilter(if (hasFocus) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
@@ -291,7 +297,7 @@ class MainActivity : Activity() {
     }
 
     private fun extractDeepLinkUri(intent: Intent?): android.net.Uri? =
-        intent?.data?.takeIf { it.scheme == "appletvmedia" && it.host == "continue" }
+        intent?.data?.takeIf { it.scheme == "tvmedia" && it.host == "continue" }
 
     private fun resolvePendingDeepLink() {
         val uri = pendingDeepLinkUri ?: return
@@ -334,8 +340,8 @@ class MainActivity : Activity() {
                 "Media"
             ).joinToString(" · ")
             sendBroadcast(
-                Intent("com.appletvlauncher.tv.UPDATE_CONTINUE")
-                    .setPackage("com.appletvlauncher.tv")
+                Intent("com.tvhome.app.UPDATE_CONTINUE")
+                    .setPackage("com.tvhome.app")
                     .putExtra("packageName", packageName)
                     .putExtra("title", item.title)
                     .putExtra("subtitle", sub)
@@ -621,7 +627,7 @@ class MainActivity : Activity() {
                             val formHtml = """
                                 <html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>
                                 <body style='font-family:-apple-system,sans-serif;background:#111;color:#fff;padding:24px;max-width:440px;margin:auto'>
-                                <h2>Apple TV Media · WebDAV</h2>
+                                <h2>TV Media · WebDAV</h2>
                                 <form method='POST'>
                                 <label>WebDAV URL</label><br>
                                 <input name='host' value='$curHost' placeholder='https://dav.mypikpak.com' style='width:100%;padding:10px;margin:6px 0 14px;border-radius:8px;border:1px solid #444;background:#222;color:#fff'><br>
@@ -1003,7 +1009,7 @@ class MainActivity : Activity() {
 
 fun buildContinueIntentUri(context: android.content.Context, id: String, title: String): String {
     val uri = android.net.Uri.Builder()
-        .scheme("appletvmedia")
+        .scheme("tvmedia")
         .authority("continue")
         .appendQueryParameter("id", id)
         .appendQueryParameter("title", title)

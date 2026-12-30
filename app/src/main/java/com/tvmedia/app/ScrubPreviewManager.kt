@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever

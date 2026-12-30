@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.app.Dialog
 import android.content.Context
@@ -128,12 +128,14 @@ object TvMenuDialog {
     private fun buildCard(context: Context, dp: Float): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding((18 * dp).toInt(), (22 * dp).toInt(), (18 * dp).toInt(), (20 * dp).toInt())
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 24f * dp
-                setColor(Color.parseColor("#EB16181E"))
-                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#38FFFFFF"))
+                cornerRadius = 22f * dp
+                setColor(Color.parseColor("#F0181A20"))
+                setStroke((1 * dp).toInt().coerceAtLeast(1), Color.parseColor("#2EFFFFFF"))
             }
         }
     }
@@ -167,6 +169,8 @@ object TvMenuDialog {
                 bottomMargin = (4 * dp).toInt()
             }
             setOnFocusChangeListener { v, hasFocus ->
+                val s = if (hasFocus) 1.02f else 1.0f
+                v.animate().scaleX(s).scaleY(s).setDuration(110).start()
                 (v.background as? GradientDrawable)?.setColor(
                     if (hasFocus) Color.WHITE else Color.TRANSPARENT
                 )

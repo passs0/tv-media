@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -19,7 +19,7 @@ import java.net.URLDecoder
 
 class TraktClient(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("appletvmedia_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("tvmedia_prefs", Context.MODE_PRIVATE)
     private val http = SharedHttp.client
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 

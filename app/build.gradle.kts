@@ -11,11 +11,11 @@ val localProps = Properties().apply {
 }
 
 android {
-    namespace = "com.appletvmedia.tv"
+    namespace = "com.tvmedia.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.appletvmedia.tv"
+        applicationId = "com.tvmedia.app"
         minSdk = 29
         targetSdk = 34
         versionCode = 2

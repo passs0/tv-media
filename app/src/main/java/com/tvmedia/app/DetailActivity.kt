@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.app.Activity
 import android.content.Intent
@@ -74,7 +74,7 @@ class DetailActivity : Activity() {
 
     private fun buildUi() {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(0xFF0F0F11.toInt())
+            setBackgroundColor(0xFF0B0B0D.toInt())
             isVerticalScrollBarEnabled = false
         }
         val root = LinearLayout(this).apply {
@@ -204,10 +204,25 @@ class DetailActivity : Activity() {
                 setTextColor(if (hasFocus) Color.BLACK else Color.WHITE)
             }
             setOnClickListener {
-                val next = !item.isWatched
-                repo.setWatched(item.id, next)
-                item.isWatched = next
-                updateWatchedBtn()
+                val ep = focusedEp
+                if (ep != null) {
+                    val next = !repo.isEpisodeWatched(ep.ep.url)
+                    repo.setEpisodeWatched(ep.ep.url, next)
+                    updateWatchedBtn()
+                    epAdapter.notifyDataSetChanged()
+                } else {
+                    val next = !item.isWatched
+                    repo.setWatched(item.id, next)
+                    item.isWatched = next
+                    updateWatchedBtn()
+                }
+            }
+            setOnLongClickListener {
+                val ep = focusedEp
+                if (ep != null) {
+                    showEpisodeOptions(ep)
+                    true
+                } else false
             }
         }
         updateWatchedBtn()
@@ -240,7 +255,8 @@ class DetailActivity : Activity() {
         }
         epAdapter = EpisodeCardAdapter(
             onFocus = { ep -> updateFocusedEpisode(ep) },
-            onClick = { ep -> playEpisode(ep) }
+            onClick = { ep -> playEpisode(ep) },
+            onLongClick = { ep -> showEpisodeOptions(ep) }
         )
         rvEpisodes.adapter = epAdapter
 
@@ -255,7 +271,39 @@ class DetailActivity : Activity() {
     }
 
     private fun updateWatchedBtn() {
-        btnWatched.text = if (item.isWatched) "✓ Watched" else "Mark Watched"
+        val ep = focusedEp
+        btnWatched.text = if (ep != null) {
+            if (repo.isEpisodeWatched(ep.ep.url)) "✓ S${ep.season} E${ep.number} Watched" else "Mark S${ep.season} E${ep.number} Watched"
+        } else {
+            if (item.isWatched) "✓ Watched" else "Mark Watched"
+        }
+    }
+
+    private fun showEpisodeOptions(ep: EnrichedEpisode) {
+        val epWatched = repo.isEpisodeWatched(ep.ep.url)
+        val showWatched = item.isWatched
+        val options = listOf(
+            "Play S${ep.season} E${ep.number}",
+            if (epWatched) "Mark S${ep.season} E${ep.number} as Unwatched" else "Mark S${ep.season} E${ep.number} as Watched",
+            if (showWatched) "Mark Entire Show as Unwatched" else "Mark Entire Show as Watched"
+        )
+        TvMenuDialog.showOptions(this, "S${ep.season} · E${ep.number} - ${ep.name}", options) { idx ->
+            when (idx) {
+                0 -> playEpisode(ep)
+                1 -> {
+                    repo.setEpisodeWatched(ep.ep.url, !epWatched)
+                    updateWatchedBtn()
+                    epAdapter.notifyDataSetChanged()
+                }
+                2 -> {
+                    val next = !showWatched
+                    repo.setWatched(item.id, next)
+                    item.isWatched = next
+                    updateWatchedBtn()
+                    epAdapter.notifyDataSetChanged()
+                }
+            }
+        }
     }
 
     private fun parseEpisodes() {
@@ -326,6 +374,7 @@ class DetailActivity : Activity() {
     private fun updateFocusedEpisode(ep: EnrichedEpisode) {
         focusedEp = ep
         tvSubEpisode.text = "S${ep.season} · E${ep.number} - ${ep.name}"
+        updateWatchedBtn()
         val text = ep.summary.takeIf { it.isNotEmpty() && !it.equals("null", true) }
             ?: item.overview.takeIf { it.isNotEmpty() && !it.equals("null", true) }
             ?: ""
@@ -393,7 +442,8 @@ class DetailActivity : Activity() {
 
     inner class EpisodeCardAdapter(
         private val onFocus: (EnrichedEpisode) -> Unit,
-        private val onClick: (EnrichedEpisode) -> Unit
+        private val onClick: (EnrichedEpisode) -> Unit,
+        private val onLongClick: (EnrichedEpisode) -> Unit
     ) : RecyclerView.Adapter<EpisodeCardAdapter.VH>() {
 
         private var list: List<EnrichedEpisode> = emptyList()
@@ -440,6 +490,10 @@ class DetailActivity : Activity() {
                 if (hasFocus) onFocus(ep)
             }
             holder.itemView.setOnClickListener { onClick(ep) }
+            holder.itemView.setOnLongClickListener {
+                onLongClick(ep)
+                true
+            }
         }
     }
 }

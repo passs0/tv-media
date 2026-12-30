@@ -14,7 +14,7 @@
         android:banner="@drawable/app_banner"
         android:icon="@drawable/app_banner"
         android:label="Media"
-        android:theme="@style/Theme.AppleTVMedia">
+        android:theme="@style/Theme.TvMedia">
 
         <activity
             android:name=".MainActivity"
@@ -31,7 +31,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="continue"
-                    android:scheme="appletvmedia" />
+                    android:scheme="tvmedia" />
             </intent-filter>
         </activity>
 

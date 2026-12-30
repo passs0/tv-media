@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import okhttp3.Request
 import org.json.JSONObject

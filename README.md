@@ -1,7 +1,7 @@
-<h1 align="center">Apple TV Media</h1>
+<h1 align="center">TV Media</h1>
 
 <p align="center">
-  An Apple TV-inspired Android TV & Google TV WebDAV media player built on AndroidX Media3 / ExoPlayer.
+  An TV-inspired Android TV & Google TV WebDAV media player built on AndroidX Media3 / ExoPlayer.
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 - **Near-end Next Episode:** Surfaces a floating **Next Episode** pill in the last 45 seconds of an episode (plus a 5-second auto-next countdown at playback end).
 - **Paused screenshot + 10-minute QR share:** Captures the paused video frame including rendered subtitles, serves it over a temporary local LAN HTTP server (`10` min TTL), and displays a QR code for instant phone download.
 - **Subtitles & audio:** Switches embedded subtitle and audio tracks, downloads subtitles from OpenSubtitles, and adjusts subtitle timing sync (`±0.5s` / `±2.0s`).
-- **Trakt & launcher sync:** Supports QR-based Trakt device authentication and scrobbling, plus Continue Watching broadcasts and `appletvmedia://continue` deep-link resume with [AppleTVLauncher](https://github.com/passs0/apple-tv-launcher).
+- **Trakt & launcher sync:** Supports QR-based Trakt device authentication and scrobbling, plus Continue Watching broadcasts and `tvmedia://continue` deep-link resume with [AppleTVLauncher](https://github.com/passs0/apple-tv-launcher).
 
 ## Remote controls
 
@@ -45,7 +45,7 @@ dav.default.pass=your-password
 Build and install over ADB:
 
 ```zsh
-git clone https://github.com/passs0/apple-tv-media.git && cd apple-tv-media
+git clone https://github.com/passs0/tv-media.git && cd tv-media
 gradle assembleRelease -x lintVitalRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```

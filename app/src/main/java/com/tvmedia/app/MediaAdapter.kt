@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -137,8 +137,8 @@ class PosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster_card, parent, false)
-        applyRoundedClip(v, 12f)
-        applyRoundedClip(v.findViewById(R.id.ivPoster), 12f)
+        applyRoundedClip(v, 14f)
+        applyRoundedClip(v.findViewById(R.id.ivPoster), 14f)
         return VH(v)
     }
 
@@ -150,7 +150,7 @@ class PosterAdapter(
         holder.tvFallback.maxLines = if (item.posterUrl.isEmpty()) 4 else 2
         holder.tvFallback.text = if (item.posterUrl.isEmpty()) item.rawName.ifEmpty { item.title } else item.title
         ImageLoader.load(holder.ivPoster, item.posterUrl, cacheDir, holder.tvFallback)
-        holder.tvFallback.visibility = if (holder.itemView.hasFocus() || item.posterUrl.isEmpty()) View.VISIBLE else View.GONE
+        holder.tvFallback.visibility = if (item.posterUrl.isEmpty()) View.VISIBLE else View.GONE
         holder.tvWatchedBadge.visibility = if (item.isWatched) View.VISIBLE else View.GONE
         holder.ivPoster.alpha = if (item.isWatched && !holder.itemView.hasFocus()) 0.72f else 1.0f
         if (item.progressPct > 0 && !item.isWatched) {
@@ -161,11 +161,13 @@ class PosterAdapter(
         }
 
         holder.itemView.setOnFocusChangeListener { v, hasFocus ->
-            val scale = if (hasFocus) 1.07f else 1.0f
-            v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
-            v.z = if (hasFocus) 8f else 0f
+            val scale = if (hasFocus) 1.08f else 1.0f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(150)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            v.elevation = if (hasFocus) 18f else 0f
+            v.z = if (hasFocus) 12f else 0f
             holder.tvFallback.maxLines = if (item.posterUrl.isEmpty()) 4 else 2
-            holder.tvFallback.visibility = if (hasFocus || item.posterUrl.isEmpty()) View.VISIBLE else View.GONE
+            holder.tvFallback.visibility = if (item.posterUrl.isEmpty()) View.VISIBLE else View.GONE
             holder.ivPoster.alpha = if (hasFocus || !item.isWatched) 1.0f else 0.72f
             if (hasFocus) onFocused(item)
         }
@@ -206,7 +208,8 @@ class ContinueAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_continue_card, parent, false)
-        applyRoundedClip(v.findViewById(R.id.ivBackdrop), 12f)
+        applyRoundedClip(v, 14f)
+        applyRoundedClip(v.findViewById(R.id.ivBackdrop), 14f)
         return VH(v)
     }
 
@@ -230,8 +233,10 @@ class ContinueAdapter(
 
         holder.itemView.setOnFocusChangeListener { v, hasFocus ->
             val scale = if (hasFocus) 1.06f else 1.0f
-            v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
-            v.z = if (hasFocus) 8f else 0f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(150)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            v.elevation = if (hasFocus) 18f else 0f
+            v.z = if (hasFocus) 12f else 0f
             if (hasFocus) onFocused(item)
         }
         holder.itemView.setOnClickListener { onClicked(item) }

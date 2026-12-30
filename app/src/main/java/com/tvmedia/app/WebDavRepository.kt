@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.content.Context
 import android.net.Uri
@@ -37,7 +37,7 @@ object SharedHttp {
 
 class WebDavRepository(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("appletvmedia_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("tvmedia_prefs", Context.MODE_PRIVATE)
     private val legacyCacheFile = File(context.cacheDir, "library_v1.json")
     private val libraryFile = File(context.filesDir, "library_v1.json")
     private val scraperPool = Executors.newFixedThreadPool(8)
@@ -180,7 +180,7 @@ class WebDavRepository(private val context: Context) {
                             val desc = o.optString("longDescription").ifEmpty { o.optString("shortDescription") }
                             val ms = o.optLong("trackTimeMillis", 0L)
                             val runtime = if (ms > 0L) "${(ms / 60000L) / 60}h ${(ms / 60000L) % 60}m" else ""
-                            val sub = listOfNotNull(year.ifEmpty { null }, "Apple TV", genre.ifEmpty { null }).joinToString(" · ")
+                            val sub = listOfNotNull(year.ifEmpty { null }, "TV", genre.ifEmpty { null }).joinToString(" · ")
                             addCandidate(
                                 MatchCandidate(
                                     title = title,

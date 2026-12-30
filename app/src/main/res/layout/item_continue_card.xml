@@ -9,7 +9,7 @@
         android:id="@+id/ivBackdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#FF1C1C1E"
+        android:background="#FF18181B"
         android:scaleType="centerCrop" />
 
     <View
@@ -49,10 +49,9 @@
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
             android:layout_height="3dp"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:max="100"
-            android:progressTint="#FFFFFFFF"
-            android:progressBackgroundTint="#4DFFFFFF" />
+            android:progressDrawable="@drawable/bg_progress_apple" />
     </LinearLayout>
 
     <ImageView

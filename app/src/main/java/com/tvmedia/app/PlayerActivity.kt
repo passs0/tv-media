@@ -1,4 +1,4 @@
-package com.appletvmedia.tv
+package com.tvmedia.app
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -70,6 +70,7 @@ class PlayerActivity : Activity() {
     private var subtitleOffsetMs: Long = 0L
     private var externalSubCues: List<OpenSubtitlesClient.SubtitleCue> = emptyList()
     private var lastRenderedCueKey: String = ""
+    private var autoSubAttemptedForUrl: String = ""
 
     private lateinit var hudOverlay: FrameLayout
     private lateinit var topBar: LinearLayout
@@ -86,6 +87,7 @@ class PlayerActivity : Activity() {
     private lateinit var tvElapsed: TextView
     private lateinit var tvRemaining: TextView
     private lateinit var seekProgress: ProgressBar
+    private lateinit var seekThumb: View
 
     private lateinit var scrubPreviewCard: LinearLayout
     private lateinit var ivScrubThumb: ImageView
@@ -354,6 +356,21 @@ class PlayerActivity : Activity() {
                 }
             }
 
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (tracks.groups.isNotEmpty() &&
+                    autoSubAttemptedForUrl != mediaUrl &&
+                    currentSubFile == null &&
+                    externalSubCues.isEmpty() &&
+                    repo.defaultSubtitleLang != "off"
+                ) {
+                    val hasEmbeddedSubs = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.length > 0 }
+                    if (!hasEmbeddedSubs) {
+                        autoSubAttemptedForUrl = mediaUrl
+                        autoDownloadSubtitles(mediaUrl, mediaTitle, mediaIsSeries)
+                    }
+                }
+            }
+
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo,
                 newPosition: Player.PositionInfo,
@@ -431,29 +448,29 @@ class PlayerActivity : Activity() {
         val bottomScrim = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, Color.argb(215, 0, 0, 0))
+                intArrayOf(Color.TRANSPARENT, Color.argb(220, 0, 0, 0))
             )
         }
         overlay.addView(bottomScrim, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, 240, Gravity.BOTTOM
+            FrameLayout.LayoutParams.MATCH_PARENT, dp(170), Gravity.BOTTOM
         ))
 
         // Top gradient scrim
         val topScrim = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.TRANSPARENT, Color.argb(180, 0, 0, 0))
+                intArrayOf(Color.TRANSPARENT, Color.argb(190, 0, 0, 0))
             )
         }
         overlay.addView(topScrim, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, 150, Gravity.TOP
+            FrameLayout.LayoutParams.MATCH_PARENT, dp(120), Gravity.TOP
         ))
 
         // Top bar: Title + Status pill on left, action pills on right
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(48, 34, 48, 0)
+            setPadding(dp(28), dp(22), dp(28), 0)
         }
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -504,13 +521,9 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(215, 28, 28, 34))
-                setStroke(dp(1), Color.argb(45, 255, 255, 255))
-            }
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, dp(4), 0, dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -579,17 +592,24 @@ class PlayerActivity : Activity() {
         // Bottom scrub bar
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 0, 48, 36)
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(28), dp(12), dp(28), dp(22))
+        }
+        val seekContainer = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20))
         }
         seekProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             val track = GradientDrawable().apply {
-                cornerRadius = 6f
-                setColor(Color.argb(75, 255, 255, 255))
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.argb(76, 255, 255, 255))
             }
             val fill = ClipDrawable(
                 GradientDrawable().apply {
-                    cornerRadius = 6f
+                    cornerRadius = dp(3).toFloat()
                     setColor(Color.WHITE)
                 },
                 Gravity.START,
@@ -599,39 +619,52 @@ class PlayerActivity : Activity() {
                 setId(0, android.R.id.background)
                 setId(1, android.R.id.progress)
             }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 10)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(5), Gravity.CENTER_VERTICAL)
         }
+        seekThumb = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            elevation = 8f
+            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER_VERTICAL or Gravity.START)
+        }
+        seekContainer.addView(seekProgress)
+        seekContainer.addView(seekThumb)
 
         val timeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 12, 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
         }
         tvElapsed = TextView(this).apply {
             text = "0:00"
             typeface = typography.medium
             textSize = 13f
-            setTextColor(Color.argb(230, 255, 255, 255))
+            fontFeatureSettings = "tnum"
+            setTextColor(Color.argb(235, 255, 255, 255))
         }
         tvControlsHint = TextView(this).apply {
-            text = "OK: Play / Pause  ·  ◀ ▶: ±10s  ·  ▲: Subtitles  ·  ▼: Audio"
+            text = "Play / Pause  ·  ±10s  ·  ▲ Controls  ·  ▼ Hide"
             typeface = typography.regular
-            textSize = 12f
+            textSize = 11f
             gravity = Gravity.CENTER
-            setTextColor(Color.argb(170, 235, 235, 245))
+            setTextColor(Color.argb(150, 235, 235, 245))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         tvRemaining = TextView(this).apply {
             text = "-0:00"
             typeface = typography.medium
             textSize = 13f
-            setTextColor(Color.argb(230, 255, 255, 255))
+            fontFeatureSettings = "tnum"
+            setTextColor(Color.argb(235, 255, 255, 255))
         }
         timeRow.addView(tvElapsed)
         timeRow.addView(tvControlsHint)
         timeRow.addView(tvRemaining)
 
         bottomBar.addView(topActionsRow)
-        bottomBar.addView(seekProgress)
+        bottomBar.addView(seekContainer)
         bottomBar.addView(timeRow)
         overlay.addView(bottomBar, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -650,7 +683,8 @@ class PlayerActivity : Activity() {
         view.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 40f
-            setColor(Color.argb(65, 255, 255, 255))
+            setColor(Color.argb(175, 28, 28, 34))
+            setStroke(dp(1), Color.argb(45, 255, 255, 255))
         }
         view.setPadding(24, 12, 24, 12)
         view.layoutParams = LinearLayout.LayoutParams(
@@ -659,10 +693,12 @@ class PlayerActivity : Activity() {
         ).apply { marginEnd = rightMarginPx }
         view.setOnFocusChangeListener { v, hasFocus ->
             val s = if (hasFocus) 1.07f else 1.0f
-            v.animate().scaleX(s).scaleY(s).setDuration(110).start()
-            (v.background as? GradientDrawable)?.setColor(
-                if (hasFocus) Color.WHITE else Color.argb(65, 255, 255, 255)
-            )
+            v.animate().scaleX(s).scaleY(s).setDuration(130)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+            (v.background as? GradientDrawable)?.apply {
+                setColor(if (hasFocus) Color.WHITE else Color.argb(175, 28, 28, 34))
+                setStroke(dp(1), if (hasFocus) Color.WHITE else Color.argb(45, 255, 255, 255))
+            }
             (v as TextView).setTextColor(if (hasFocus) Color.BLACK else Color.WHITE)
         }
     }
@@ -843,10 +879,20 @@ class PlayerActivity : Activity() {
         if (dur > 0L) {
             tvRemaining.text = "-${formatTime((dur - pos).coerceAtLeast(0L))}"
             seekProgress.progress = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+            val fraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            val barW = seekProgress.width
+            if (barW > 0) {
+                val thumbW = seekThumb.width.takeIf { it > 0 } ?: dp(13)
+                seekThumb.translationX = (fraction * barW - thumbW / 2f).coerceIn(0f, (barW - thumbW).toFloat())
+            }
         } else {
             tvRemaining.text = ""
             seekProgress.progress = 0
+            seekThumb.translationX = 0f
         }
+        val thumbScale = if (isScrubbing) 1.35f else 1.0f
+        seekThumb.scaleX = thumbScale
+        seekThumb.scaleY = thumbScale
 
         val next = nextEpisode()
         val nearEndThreshold = if (dur > 90_000L) 45_000L else dur / 5L
@@ -1334,11 +1380,13 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun attachSubtitleFile(file: java.io.File, lang: String) {
+    private fun attachSubtitleFile(file: java.io.File, lang: String, autoPlay: Boolean = true) {
         val exo = player ?: return
         val parsed = OpenSubtitlesClient.parseSubtitleFile(file)
         if (parsed.isEmpty()) {
-            Toast.makeText(this, "No readable subtitle cues found", Toast.LENGTH_SHORT).show()
+            if (autoPlay) {
+                Toast.makeText(this, "No readable subtitle cues found", Toast.LENGTH_SHORT).show()
+            }
             return
         }
         externalSubCues = parsed
@@ -1348,8 +1396,10 @@ class PlayerActivity : Activity() {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         updateExternalSubtitles(force = true)
-        exo.playWhenReady = true
-        showHud(autoHide = true)
+        if (autoPlay) {
+            exo.playWhenReady = true
+            showHud(autoHide = true)
+        }
     }
 
     private fun updateExternalSubtitles(force: Boolean = false) {
@@ -1366,23 +1416,78 @@ class PlayerActivity : Activity() {
             val mid = (lo + hi) ushr 1
             if (cues[mid].startMs <= targetMs) lo = mid + 1 else hi = mid
         }
-        val activeTexts = ArrayList<String>(2)
+        val activeCues = ArrayList<OpenSubtitlesClient.SubtitleCue>(2)
         var i = lo - 1
         while (i >= 0 && targetMs - cues[i].startMs <= 30_000L) {
             if (targetMs in cues[i].startMs..cues[i].endMs) {
-                activeTexts.add(0, cues[i].text)
+                activeCues.add(0, cues[i])
             }
             i--
         }
-        val key = activeTexts.distinct().joinToString("\n")
+        val deduped = activeCues.distinctBy { "${it.text}|${it.line}|${it.position}|${it.textAlignment}" }
+        val key = deduped.joinToString("\u0000") { "${it.text}|${it.line}|${it.position}|${it.textAlignment}" }
         if (!force && key == lastRenderedCueKey) return
         lastRenderedCueKey = key
-        val mediaCues = if (key.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(androidx.media3.common.text.Cue.Builder().setText(key).build())
+        val mediaCues = deduped.map { c ->
+            androidx.media3.common.text.Cue.Builder()
+                .setText(c.text)
+                .apply {
+                    if (c.line != androidx.media3.common.text.Cue.DIMEN_UNSET) {
+                        setLine(c.line, androidx.media3.common.text.Cue.LINE_TYPE_FRACTION)
+                        if (c.lineAnchor != androidx.media3.common.text.Cue.TYPE_UNSET) {
+                            setLineAnchor(c.lineAnchor)
+                        }
+                    }
+                    if (c.position != androidx.media3.common.text.Cue.DIMEN_UNSET) {
+                        setPosition(c.position)
+                        if (c.positionAnchor != androidx.media3.common.text.Cue.TYPE_UNSET) {
+                            setPositionAnchor(c.positionAnchor)
+                        }
+                    }
+                    if (c.textAlignment != null) {
+                        setTextAlignment(c.textAlignment)
+                    }
+                }
+                .build()
         }
         playerView.subtitleView?.setCues(mediaCues)
+    }
+
+    private fun pickPreferredSubtitle(
+        subs: List<OpenSubtitlesClient.SubtitleOption>,
+        prefLang: String
+    ): OpenSubtitlesClient.SubtitleOption? {
+        if (subs.isEmpty()) return null
+        val pref = prefLang.lowercase()
+        val exactMatches = when (pref) {
+            "eng" -> listOf("eng", "en")
+            "zht" -> listOf("zht", "chi", "zho", "zh")
+            "chi" -> listOf("chi", "zho", "zh", "zht")
+            "jpn" -> listOf("jpn", "ja")
+            "kor" -> listOf("kor", "ko")
+            else -> listOf(pref)
+        }
+        for (code in exactMatches) {
+            subs.firstOrNull { it.lang.equals(code, ignoreCase = true) }?.let { return it }
+        }
+        return subs.firstOrNull()
+    }
+
+    private fun autoDownloadSubtitles(targetUrl: String, targetTitle: String, isSeries: Boolean) {
+        Thread {
+            val subs = OpenSubtitlesClient.fetchSubtitles(targetTitle, isSeries)
+            val chosen = pickPreferredSubtitle(subs, repo.defaultSubtitleLang) ?: return@Thread
+            val file = OpenSubtitlesClient.downloadSubtitle(chosen.url, chosen.id, cacheDir, chosen.lang) ?: return@Thread
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (mediaUrl != targetUrl || currentSubFile != null || externalSubCues.isNotEmpty()) return@runOnUiThread
+                currentSubFile = file
+                currentSubLang = chosen.lang
+                subtitleOffsetMs = 0L
+                attachSubtitleFile(file, chosen.lang, autoPlay = false)
+                Toast.makeText(this, "Loaded ${chosen.lang.uppercase()} subtitles", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     private fun showOpenSubtitlesPicker() {
@@ -1414,7 +1519,7 @@ class PlayerActivity : Activity() {
                 ) { which ->
                     val chosen = subs[which]
                     Thread {
-                        val file = OpenSubtitlesClient.downloadSubtitle(chosen.url, chosen.id, cacheDir)
+                        val file = OpenSubtitlesClient.downloadSubtitle(chosen.url, chosen.id, cacheDir, chosen.lang)
                         runOnUiThread {
                             if (file == null) return@runOnUiThread
                             currentSubFile = file
@@ -1551,8 +1656,8 @@ class PlayerActivity : Activity() {
                 "Media"
             ).joinToString(" · ")
             sendBroadcast(
-                android.content.Intent("com.appletvlauncher.tv.UPDATE_CONTINUE")
-                    .setPackage("com.appletvlauncher.tv")
+                android.content.Intent("com.tvhome.app.UPDATE_CONTINUE")
+                    .setPackage("com.tvhome.app")
                     .putExtra("packageName", packageName)
                     .putExtra("title", showName)
                     .putExtra("subtitle", sub)

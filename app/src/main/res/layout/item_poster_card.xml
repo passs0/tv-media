@@ -11,7 +11,7 @@
         android:id="@+id/ivPoster"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#FF1C1C1E"
+        android:background="#FF18181B"
         android:scaleType="centerCrop" />
 
     <TextView
@@ -19,10 +19,13 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="#B3000000"
+        android:background="@drawable/bg_hero_scrim_bottom"
         android:ellipsize="end"
         android:maxLines="2"
-        android:padding="8dp"
+        android:paddingStart="10dp"
+        android:paddingTop="18dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp"
         android:textColor="#FFFFFFFF"
         android:textSize="12sp" />
 
@@ -40,11 +43,13 @@
         android:id="@+id/posterProgress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
+        android:layout_height="3dp"
         android:layout_gravity="bottom"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="8dp"
         android:max="100"
-        android:progressTint="#FFFFFFFF"
-        android:progressBackgroundTint="#4DFFFFFF"
+        android:progressDrawable="@drawable/bg_progress_apple"
         android:visibility="gone" />
 
     <View
